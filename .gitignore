@@ -17,3 +17,8 @@ __pycache__/
 
 # 키 받을 때만 쓴 외부 저장소 복사본
 unitree_ui/
+
+# .exe 빌드 결과
+build/
+dist/
+*.spec

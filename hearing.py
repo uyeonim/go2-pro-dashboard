@@ -155,7 +155,8 @@ class RobotEar:
     def _save(self, x):
         """확인용: 마지막 말소리 몇 개를 logs/ear/ 에 저장"""
         import os
-        d = os.path.join(os.path.dirname(os.path.abspath(__file__)), "logs", "ear")
+        import paths
+        d = os.path.join(paths.DATA, "logs", "ear")
         os.makedirs(d, exist_ok=True)
         self._n = (getattr(self, "_n", 0) + 1) % 10
         with wave.open(os.path.join(d, f"heard_{self._n}.wav"), "wb") as w:

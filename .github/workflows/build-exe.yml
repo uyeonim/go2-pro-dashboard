@@ -1,0 +1,42 @@
+# Go2.exe 만들기 (윈도우 서버에서 빌드) — Actions 탭 → "Build Go2.exe" → Run workflow → 끝나면 Artifacts에서 Go2-windows 내려받기
+name: Build Go2.exe
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-exe.txt
+      - run: python -m pip install -r requirements-exe.txt
+      - name: 아이콘 만들기
+        run: python tools/make_icon.py
+      - name: 패키징 (PyInstaller)
+        shell: bash
+        run: |
+          pyinstaller --noconfirm --onefile --windowed --name Go2 --icon build/icon.ico \
+            --add-data "web;web" --add-data "models;models" \
+            --collect-all unitree_webrtc_connect --collect-all aiortc --collect-submodules av --collect-all edge_tts \
+            --exclude-module faster_whisper --exclude-module ctranslate2 --exclude-module tkinter \
+            go2_app.py
+      - name: 켜지는지 확인 (로봇 없이 서버만)
+        shell: bash
+        run: |
+          ./dist/Go2.exe --no-browser --port 8765 &
+          for i in $(seq 1 40); do curl -sf http://127.0.0.1:8765/data && echo && exit 0; sleep 1; done
+          echo "서버가 안 떠요"; cat "$APPDATA/Go2/logs/go2_app.log" || true; exit 1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Go2-windows
+          path: dist/Go2.exe

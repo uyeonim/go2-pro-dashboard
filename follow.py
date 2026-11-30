@@ -22,7 +22,9 @@ import numpy as np
 
 from navigator import plan
 
-HERE = os.path.dirname(os.path.abspath(__file__))
+import paths
+
+HERE = paths.RES
 YUNET = os.path.join(HERE, "models", "face_detection_yunet_2023mar.onnx")
 
 MAX_V, MAX_W = 1.2, 1.0  # 걷는 사람(~1.2m/s) 따라잡을 수 있게 / 회전은 너무 빠르면 UWB 지연 때문에 휘청임

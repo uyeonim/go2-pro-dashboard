@@ -2,6 +2,7 @@
 
 실행:
   .venv\\Scripts\\python dashboard.py            # 실제 로봇 (IP와 키는 .env에서 읽음)
+  .venv\\Scripts\\python dashboard.py --app      # 주소창 없는 앱 창으로 열기 (IP 없으면 연결 설정 마법사)
   .venv\\Scripts\\python dashboard.py --demo     # 로봇 없이 가짜 데이터로 화면 개발/확인
   .venv\\Scripts\\python dashboard.py --ip 192.168.x.x --key <AES키>
 
@@ -18,9 +19,14 @@ import logging
 import re
 import math
 import os
+import ipaddress
+import socket
+import subprocess
+import sys
 import threading
 import time
 import webbrowser
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 
 import cv2
@@ -34,7 +40,8 @@ from robotslam import RobotSlam
 import speech
 from hearing import RobotEar
 from navigator import Navigator
-from sensors import make_conn  # import 시 .env도 읽음
+import paths
+from sensors import make_conn  # import 시 저장된 접속 정보(config.json)와 .env도 읽음
 from unitree_webrtc_connect import RTC_TOPIC, SPORT_CMD
 from unitree_webrtc_connect import webrtc_datachannel as _wdc
 
@@ -83,7 +90,8 @@ DEFAULT_KEY = os.environ.get("UNITREE_AES_128_KEY")
 PASSWORD = os.environ.get("DASHBOARD_PASSWORD", "")       # 비우면 잠금 없음
 PAGES_ORIGIN = os.environ.get("DASHBOARD_PAGES_ORIGIN", "https://uyeonim.github.io")  # 고정 주소 입구 (GitHub Pages)
 
-BASE = os.path.dirname(os.path.abspath(__file__))
+BASE = paths.DATA                                   # 녹화·사진·지도·로그를 쌓는 곳 (.exe면 %APPDATA%\Go2)
+WEB_DIR = os.path.join(paths.RES, "web")            # 화면 파일 (프로그램에 같이 들어 있음)
 REC_DIR = os.path.join(BASE, "recordings")   # 녹화(영상 + 센서 CSV)
 CAP_DIR = os.path.join(BASE, "captures")     # 사진
 ROUTE_DIR = os.path.join(BASE, "routes")     # 저장한 경로 (route_drive.py와 같은 형식)
@@ -113,8 +121,8 @@ state = {
 # 라이브러리 오류 → 무엇을 확인하면 되는지 안내
 ERROR_HINTS = {
     "RobotBusyError": "다른 앱이나 프로그램이 로봇에 연결돼 있어요. 폰 앱을 꺼 주세요.",
-    "AesKeyRequiredError": "AES 키가 없어요. .env의 UNITREE_AES_128_KEY를 확인하세요.",
-    "AesKeyRejectedError": "AES 키가 틀려요. .env의 UNITREE_AES_128_KEY를 확인하세요.",
+    "AesKeyRequiredError": "AES 키가 없어요. 🔌 연결 설정에서 키를 입력하세요.",
+    "AesKeyRejectedError": "AES 키가 틀려요. 🔌 연결 설정에서 키를 다시 입력하세요.",
     "LocalSignalingPortError": "로봇에 닿지 않아요. 로봇 전원, Wi-Fi, IP를 확인하세요.",
     "NoSdpAnswerError": "로봇이 응답하지 않아요. 잠시 후 다시 시도해요.",
     "DataChannelTimeoutError": "연결이 끝까지 안 돼요. PC와 로봇이 같은 Wi-Fi인지 확인하세요.",
@@ -127,11 +135,11 @@ _latest_jpeg = [None]
 _latest_t = [0.0]  # 마지막 프레임 받은 시각
 
 logging.getLogger("werkzeug").setLevel(logging.ERROR)  # /data 요청 로그 숨김
-app = Flask(__name__, static_folder="web", static_url_path="")
+app = Flask(__name__, static_folder=WEB_DIR, static_url_path="")
 # 로그인 쿠키 서명용 (비밀번호가 바뀌면 기존 로그인은 풀림), 로그인은 30일 유지
 app.secret_key = hashlib.sha256(f"go2-dashboard:{PASSWORD}:{DEFAULT_KEY}".encode()).digest()
 app.permanent_session_lifetime = timedelta(days=30)
-OPEN_PATHS = {"/health", "/login", "/config.js", "/favicon.ico"}   # 잠금 없이 열리는 주소
+OPEN_PATHS = {"/health", "/login", "/config.js", "/favicon.ico", "/manifest.webmanifest", "/icon.svg"}   # 잠금 없이 열리는 주소
 
 LOGIN_PAGE = """<!doctype html><html lang="ko"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"><title>Go2 대시보드 로그인</title>
@@ -350,9 +358,19 @@ def update_lidar(pts):
 
 
 # ───────────────────────── 실제 로봇 연결 ─────────────────────────
+_reconnect = threading.Event()   # 연결 설정이 바뀌었으니 지금 다시 연결하라는 신호 (/setup/save, /setup/retry)
+
+
 def robot_thread(args):
     loop = asyncio.new_event_loop()
     asyncio.set_event_loop(loop)
+
+    async def nap(sec):
+        """sec초 쉬되, 연결 설정이 바뀌면 바로 깨어남"""
+        for _ in range(int(sec * 5)):
+            if _reconnect.is_set():
+                return
+            await asyncio.sleep(0.2)
 
     async def on_track(track):
         while True:
@@ -374,6 +392,11 @@ def robot_thread(args):
     async def setup():
         while True:
             try:
+                while not (args.ip or args.ap):   # 로봇 IP가 아직 없음 → 화면의 연결 설정 마법사를 기다림
+                    state.update(connected=False, phase="setup", attempt=0, error=None,
+                                 status="연결 설정이 필요해요 (로봇 IP)")
+                    await nap(1)
+                _reconnect.clear()
                 state["attempt"] += 1
                 if state["phase"] != "reconnecting":
                     state["phase"] = "connecting"
@@ -420,7 +443,9 @@ def robot_thread(args):
                     pc_state = conn.pc.connectionState if conn.pc else "closed"
                     video_age = now - max(_latest_t[0], t_conn)
                     sport_age = now - max(state["sport_t"], t_conn)
-                    if pc_state in ("closed", "failed"):
+                    if _reconnect.is_set():
+                        reason = "접속 정보가 바뀌어서 다시 연결"
+                    elif pc_state in ("closed", "failed"):
                         reason = f"WebRTC 연결 끊김({pc_state})"
                     elif video_age > 15 or sport_age > 15:
                         reason = f"데이터 끊김(영상 {video_age:.0f}초, 센서 {sport_age:.0f}초)"
@@ -436,13 +461,13 @@ def robot_thread(args):
                     await asyncio.wait_for(conn.disconnect(), timeout=5)
                 except BaseException:
                     pass
-                await asyncio.sleep(3)
+                await nap(3)
             except Exception as e:
                 state.update(connected=False, phase="retrying",
                              error=ERROR_HINTS.get(type(e).__name__, f"{type(e).__name__}: {e}"),
                              status=f"연결 실패: {type(e).__name__} — 5초 후 재시도")
                 log(f"❌ 연결 실패: {type(e).__name__}: {e} — 5초 후 재시도")
-                await asyncio.sleep(5)
+                await nap(5)
 
     loop.run_until_complete(setup())
 
@@ -942,7 +967,7 @@ def routes_delete():
 # ───────────────────────── 웹 API ─────────────────────────
 @app.route("/")
 def index():
-    return send_from_directory("web", "index.html")
+    return send_from_directory(WEB_DIR, "index.html")
 
 
 def is_remote():
@@ -1589,6 +1614,232 @@ def uwb_raw():
                     "data": state.get("uwb")})
 
 
+# ───────────────────────── 연결 설정 마법사 (노트북 화면에서만) ─────────────────────────
+KEY_RE = re.compile(r"[0-9a-fA-F]{32}")
+SIGNAL_PORTS = (9991, 8081)   # 로봇이 WebRTC 연결을 받는 포트 (새 펌웨어 9991 / 예전 8081)
+ARGS = None                   # main()에서 채움 (연결 정보 = ARGS.ip / ARGS.key)
+
+
+def _setup_guard():
+    if not can_drive():
+        return jsonify({"ok": False, "error": "연결 설정은 노트북 화면(127.0.0.1)에서만 할 수 있어요"}), 403
+    return None
+
+
+def _port_open(ip, port, timeout=0.6):
+    t0 = time.time()
+    try:
+        with socket.create_connection((ip, port), timeout=timeout):
+            return round((time.time() - t0) * 1000)
+    except OSError:
+        return None
+
+
+def _local_ipv4s():
+    """이 노트북의 사설 IPv4 주소들 (Wi-Fi/랜선)"""
+    ips = set()
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            ips.add(info[4][0])
+    except OSError:
+        pass
+    try:  # 인터넷 쪽으로 나가는 주소 (실제로 패킷은 안 보냄)
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sk:
+            sk.connect(("10.255.255.255", 1))
+            ips.add(sk.getsockname()[0])
+    except OSError:
+        pass
+    return sorted(i for i in ips if ipaddress.ip_address(i).is_private and not i.startswith("127."))
+
+
+def _wifi_info():
+    """윈도우 netsh로 지금 붙은 Wi-Fi 이름과 채널(5GHz인지) 확인. 못 알아내면 None."""
+    if os.name != "nt":
+        return None
+    try:
+        out = subprocess.run(["netsh", "wlan", "show", "interfaces"], capture_output=True, timeout=4,
+                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
+        import locale
+        text = out.decode(locale.getpreferredencoding(False), errors="replace")
+    except Exception:
+        return None
+    ssid = chan = None
+    for line in text.splitlines():
+        k, _, v = line.partition(":")
+        k, v = k.strip(), v.strip()
+        if re.fullmatch(r"SSID", k, re.I):
+            ssid = v
+        elif k.lower() in ("channel", "채널") and v.isdigit():
+            chan = int(v)
+    if not ssid:
+        return None
+    band = None if chan is None else ("5GHz" if chan >= 32 else "2.4GHz")
+    return {"ssid": ssid, "channel": chan, "band": band}
+
+
+def _valid_ip(ip):
+    try:
+        a = ipaddress.ip_address((ip or "").strip())
+    except ValueError:
+        return None
+    if a.version != 4 or a.is_loopback or a.is_multicast or a.is_unspecified:
+        return None
+    return str(a)
+
+
+@app.route("/setup/info")
+def setup_info():
+    bad = _setup_guard()
+    if bad:
+        return bad
+    key = (ARGS.key if ARGS else None) or ""
+    return jsonify({"ok": True, "ip": (ARGS.ip if ARGS else None) or "", "has_key": bool(key),
+                    "key_hint": key[-4:] if key else "", "demo": state["demo"],
+                    "my_ips": _local_ipv4s(), "wifi": _wifi_info()})
+
+
+@app.route("/setup/scan", methods=["POST"])
+def setup_scan():
+    """노트북과 같은 Wi-Fi(/24)에서 로봇 연결 포트가 열린 기기를 찾음 (읽기만 함, 연결은 안 함)"""
+    bad = _setup_guard()
+    if bad:
+        return bad
+    hosts = []
+    for mine in _local_ipv4s():
+        net = ipaddress.ip_network(mine + "/24", strict=False)
+        hosts += [str(h) for h in net.hosts() if str(h) != mine]
+
+    def probe(ip):
+        for port in SIGNAL_PORTS:
+            if _port_open(ip, port, 0.5) is not None:
+                return {"ip": ip, "port": port}
+        return None
+
+    with ThreadPoolExecutor(max_workers=96) as ex:
+        found = [r for r in ex.map(probe, hosts) if r]
+    return jsonify({"ok": True, "found": found, "scanned": len(hosts)})
+
+
+@app.route("/setup/test", methods=["POST"])
+def setup_test():
+    bad = _setup_guard()
+    if bad:
+        return bad
+    ip = _valid_ip((request.get_json(silent=True) or {}).get("ip"))
+    if not ip:
+        return jsonify({"ok": False, "error": "IP 모양이 아니에요 (예: 192.168.0.23)"}), 400
+    for port in SIGNAL_PORTS:
+        ms = _port_open(ip, port, 1.5)
+        if ms is not None:
+            return jsonify({"ok": True, "ip": ip, "port": port, "ms": ms})
+    return jsonify({"ok": False, "ip": ip, "error": "로봇에 닿지 않아요. 로봇 전원, 같은 Wi-Fi(5GHz), IP를 확인하세요."})
+
+
+@app.route("/setup/save", methods=["POST"])
+def setup_save():
+    """IP(와 AES 키)를 저장(한 번만 등록)하고 바로 다시 연결. 키는 되돌려 보내지 않음."""
+    bad = _setup_guard()
+    if bad:
+        return bad
+    body = request.get_json(silent=True) or {}
+    ip = _valid_ip(body.get("ip"))
+    if not ip:
+        return jsonify({"ok": False, "error": "IP 모양이 아니에요 (예: 192.168.0.23)"}), 400
+    key = (body.get("key") or "").strip()
+    if key and not KEY_RE.fullmatch(key):
+        return jsonify({"ok": False, "error": "AES 키는 32자리 16진수(0-9, a-f)예요"}), 400
+    upd = {"UNITREE_ROBOT_IP": ip}
+    if key:
+        upd["UNITREE_AES_128_KEY"] = key
+    try:
+        paths.save_config(upd)          # 사용자 폴더의 config.json (한 번만 등록하면 다음부터 자동 연결)
+    except OSError as e:
+        return jsonify({"ok": False, "error": f"저장하지 못했어요: {e}"}), 500
+    os.environ.update(upd)
+    ARGS.ip, ARGS.ap = ip, False
+    if key:
+        ARGS.key = key
+    state.update(phase="connecting", attempt=0, error=None, status=f"로봇({ip})에 연결 중...")
+    _reconnect.set()
+    log(f"🔌 연결 설정 저장: IP {ip}{' + 키 변경' if key else ''} → 다시 연결")
+    return jsonify({"ok": True})
+
+
+@app.route("/setup/retry", methods=["POST"])
+def setup_retry():
+    bad = _setup_guard()
+    if bad:
+        return bad
+    if ARGS and (ARGS.ip or ARGS.ap):
+        state.update(phase="connecting", error=None)
+        _reconnect.set()
+    return jsonify({"ok": True})
+
+
+# ───────────────────────── 앱 동작 (창 닫으면 끝나기 · 고급 화면 열기) ─────────────────────────
+_beat = {"t": time.time(), "seen": False, "bye": 0.0}   # 노트북 화면이 마지막으로 살아 있다고 알린 시각
+
+
+@app.after_request
+def _heartbeat(resp):
+    """노트북 화면(127.0.0.1)이 /data를 부르는 동안은 살아 있는 걸로 봄 (앱 창을 닫으면 끊김)"""
+    if request.path == "/data" and request.remote_addr in ("127.0.0.1", "::1", "::ffff:127.0.0.1"):
+        _beat.update(t=time.time(), seen=True, bye=0.0)
+    return resp
+
+
+@app.route("/app/bye", methods=["POST"])
+def app_bye():
+    """창이 닫히는 중 (sendBeacon). 몇 초 안에 새 요청이 없으면 프로그램을 끔 — 로봇 연결 자리를 비워 주려고"""
+    if can_drive():
+        _beat["bye"] = time.time()
+    return ("", 204)
+
+
+def app_watchdog():
+    """앱 모드: 화면이 사라지면 서버도 종료. (로봇은 한 번에 하나만 받아서, 안 끄면 폰 앱이 못 붙음)"""
+    while True:
+        time.sleep(1)
+        if not _beat["seen"]:
+            if time.time() - _beat["t"] > 120:   # 창이 한 번도 안 열림
+                break
+            continue
+        idle = time.time() - _beat["t"]
+        if (_beat["bye"] and time.time() - _beat["bye"] > 8) or idle > 150:   # 백그라운드 창은 브라우저가 늦게 불러서 150초
+            break
+    log("👋 화면이 닫혀서 종료해요")
+    try:
+        if state["conn"] and state["loop"]:
+            asyncio.run_coroutine_threadsafe(state["conn"].disconnect(), state["loop"]).result(3)
+    except BaseException:
+        pass
+    os._exit(0)
+
+
+@app.route("/app/advanced", methods=["POST"])
+def app_advanced():
+    """고급 기능 화면을 기본 브라우저(웹)로 열기"""
+    bad = _setup_guard()
+    if bad:
+        return bad
+    webbrowser.open(f"http://127.0.0.1:{request.host.rsplit(':', 1)[-1]}/?adv=1")
+    return jsonify({"ok": True})
+
+
+@app.route("/manifest.webmanifest")
+def manifest():
+    """'앱으로 설치'용 (크롬·엣지 주소창의 설치 버튼) — 설치하면 주소창 없는 창으로 열려요"""
+    m = {"name": "Unitree Go2 대시보드", "short_name": "Go2", "start_url": "/", "display": "standalone",
+         "background_color": "#0e1116", "theme_color": "#0e1116", "lang": "ko",
+         "icons": [{"src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any"}]}
+    return Response(json.dumps(m, ensure_ascii=False), mimetype="application/manifest+json")
+
+
+@app.route("/icon.svg")
+def icon_svg():
+    return send_from_directory(WEB_DIR, "icon.svg", mimetype="image/svg+xml")
+
+
 @app.route("/trail/clear", methods=["POST"])
 def trail_clear():
     state["trail"].clear()
@@ -1656,7 +1907,33 @@ def _remote_world(p):
     return [round(p[0] + d * math.cos(p[2] + b), 3), round(p[1] + d * math.sin(p[2] + b), 3)]
 
 
-if __name__ == "__main__":
+def open_app_window(url):
+    """엣지(윈도우 기본 설치) 또는 크롬을 주소창·탭 없는 앱 창으로 열기. 없으면 기본 브라우저."""
+    cands = []
+    if os.name == "nt":
+        for env in ("ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA"):
+            base = os.environ.get(env)
+            if base:
+                cands += [os.path.join(base, "Microsoft", "Edge", "Application", "msedge.exe"),
+                          os.path.join(base, "Google", "Chrome", "Application", "chrome.exe")]
+    else:
+        cands = ["/usr/bin/microsoft-edge", "/usr/bin/google-chrome", "/usr/bin/chromium"]
+    for exe in cands:
+        if os.path.exists(exe):
+            try:
+                subprocess.Popen([exe, f"--app={url}", "--window-size=1500,950"])
+                return
+            except OSError:
+                pass
+    webbrowser.open(url)
+
+
+def _already_running(port):
+    return _port_open("127.0.0.1", port, 0.5) is not None
+
+
+def main(argv=None):
+    global DEMO_DRIFT, ARGS
     p = argparse.ArgumentParser()
     p.add_argument("--ip", default=DEFAULT_IP)
     p.add_argument("--ap", action="store_true")
@@ -1665,14 +1942,23 @@ if __name__ == "__main__":
     p.add_argument("--drift", action="store_true", help="데모에서 odom 오차·잡음을 일부러 넣음 (지도 보정 시험)")
     p.add_argument("--port", type=int, default=8000)
     p.add_argument("--no-browser", action="store_true")
-    args = p.parse_args()
+    p.add_argument("--app", action="store_true", help="주소창 없는 앱 창으로 열기 (엣지/크롬). 창을 닫으면 프로그램도 끝남")
+    args = p.parse_args(argv)
+    if paths.FROZEN:
+        args.app = True            # .exe는 항상 앱 창
     DEMO_DRIFT = args.drift
-    if not args.demo and not args.ap and not args.ip:
-        p.error(".env에 UNITREE_ROBOT_IP를 적거나 --ip 192.168.x.x 를 지정하세요 (로봇 없이 보려면 --demo)")
+    ARGS = args                    # IP가 없어도 켜짐 → 화면의 연결 설정 마법사에서 입력
+    url = f"http://127.0.0.1:{args.port}/"
+
+    if args.app and _already_running(args.port):   # 이미 켜져 있으면 창만 다시 열기 (로봇 연결은 하나뿐)
+        open_app_window(url)
+        return
 
     threading.Thread(target=demo_thread if args.demo else robot_thread,
                      args=() if args.demo else (args,), daemon=True).start()
     threading.Thread(target=teleop_watchdog, daemon=True).start()
+    if args.app:
+        threading.Thread(target=app_watchdog, daemon=True).start()
 
     # Windows에서 'localhost'는 IPv6(::1)를 먼저 시도해서 요청마다 ~2초 지연됨
     # → IPv6에서도 바로 응답하도록 ::1 서버를 하나 더 띄움
@@ -1684,9 +1970,12 @@ if __name__ == "__main__":
             log(f"IPv6(::1) 서버 시작 실패 — 127.0.0.1 주소로 접속하세요: {e}")
     threading.Thread(target=serve_ipv6, daemon=True).start()
 
-    url = f"http://127.0.0.1:{args.port}/"
     if not args.no_browser:
-        threading.Timer(1.0, lambda: webbrowser.open(url)).start()
+        threading.Timer(1.0, lambda: open_app_window(url) if args.app else webbrowser.open(url)).start()
     print(f"대시보드: {url}  {'(데모 모드) ' if args.demo else ''}(종료: Ctrl+C)")
     # .env는 sensors.load_env()가 이미 읽음 → Flask가 python-dotenv로 또 읽지 않게 끔
     app.run(host="0.0.0.0", port=args.port, threaded=True, load_dotenv=False)
+
+
+if __name__ == "__main__":
+    main()

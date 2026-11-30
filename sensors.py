@@ -29,7 +29,10 @@ def load_env(path=os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env
                 os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
 
 
-load_env()  # sensors.py / camera.py / dashboard.py 모두 이걸 거쳐서 .env를 읽음
+import paths  # noqa: E402
+
+paths.load_user_config()   # 앱에서 한 번 등록한 접속 정보 (config.json) 먼저
+load_env()  # sensors.py / camera.py / dashboard.py 모두 이걸 거쳐서 .env를 읽음 (config.json에 없는 값만 채움)
 
 latest = {"sport": None, "low": None}
 

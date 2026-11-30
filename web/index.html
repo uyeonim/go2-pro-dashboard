@@ -4,6 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Go2 대시보드</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<meta name="theme-color" content="#0e1116">
 <style>
   :root{
     --bg:#0e1116; --panel:#161b24; --panel2:#1d2430; --line:#2a3340;
@@ -69,6 +72,7 @@
   .tile .u{font-size:12px;color:var(--muted);font-weight:400;margin-left:3px}
   .full{grid-column:span 2}   /* 넓은 화면에서는 2칸, 좁은 화면(2열)에서는 한 줄 전체 */
   .hidden{display:none !important}
+  body:not(.advmode) .adv{display:none !important}   /* 고급 기능은 고급 화면(?adv=1)에서만 */
   .bar{height:8px;border-radius:6px;background:var(--panel2);overflow:hidden;margin-top:8px}
   .bar>i{display:block;height:100%;background:var(--ok);width:0;transition:width .4s}
   .quad{display:flex;gap:6px;margin-top:6px}
@@ -103,6 +107,42 @@
   #toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--panel2);border:1px solid var(--line);
          padding:10px 16px;border-radius:10px;font-size:13px;opacity:0;transition:opacity .25s;pointer-events:none;z-index:9}
   #toast.on{opacity:1}
+
+  /* 연결 화면 (처음 켤 때 · 연결 설정) */
+  #conn{position:fixed;inset:0;z-index:50;background:var(--bg);display:flex;align-items:center;justify-content:center;padding:16px;overflow:auto}
+  .cbox{width:min(560px,100%);background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:26px 28px;position:relative}
+  .cbox h1{font-size:20px;margin:0 0 4px}
+  .cbox .lead{color:var(--muted);font-size:13.5px;margin:0 0 16px;line-height:1.55}
+  .clogo{width:56px;height:56px;margin-bottom:10px}
+  .csteps{display:flex;gap:6px;list-style:none;padding:0;margin:0 0 18px}
+  .csteps li{flex:1;font-size:11.5px;color:var(--muted);border-top:3px solid var(--line);padding-top:6px}
+  .csteps li.on{color:var(--text);border-color:var(--accent)}
+  .csteps li.done{color:var(--ok);border-color:var(--ok)}
+  .ccheck{display:flex;flex-direction:column;gap:9px;margin:0 0 14px}
+  .ccheck label{display:flex;gap:10px;align-items:flex-start;font-size:14px;line-height:1.45;cursor:pointer}
+  .ccheck input{margin-top:3px;width:16px;height:16px}
+  .cinfo{font-size:13px;padding:9px 12px;border-radius:10px;background:var(--panel2);border:1px solid var(--line);margin:0 0 12px;line-height:1.5}
+  .cinfo.ok{border-color:color-mix(in srgb,var(--ok) 45%,transparent);color:#bff3d8}
+  .cinfo.warn{border-color:color-mix(in srgb,var(--warn) 45%,transparent);color:#ffe3a8}
+  .cinfo.bad{border-color:color-mix(in srgb,var(--bad) 45%,transparent);color:#ffc9d2}
+  .cbox input[type=text],.cbox input[type=password]{width:100%;font:inherit;font-size:15px;padding:10px 12px;border-radius:10px;
+        border:1px solid var(--line);background:var(--bg);color:var(--text);margin:4px 0 10px;font-family:Consolas,monospace}
+  .crow{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 10px}
+  .cbtn{font:inherit;font-size:14px;font-weight:600;padding:9px 16px;border-radius:10px;border:1px solid var(--line);background:var(--panel2);color:var(--text);cursor:pointer}
+  .cbtn:hover{border-color:var(--accent)}
+  .cbtn:disabled{opacity:.45;cursor:default}
+  .cbtn.pri{background:var(--accent);border-color:var(--accent);color:#fff}
+  .cfoot{display:flex;gap:8px;justify-content:space-between;margin-top:16px;flex-wrap:wrap}
+  .cfound{display:flex;flex-direction:column;gap:6px;margin:0 0 10px}
+  .cfound button{text-align:left}
+  .cprog{list-style:none;padding:0;margin:0 0 14px;display:flex;flex-direction:column;gap:8px;font-size:14px}
+  .cprog li{display:flex;gap:10px;align-items:center;color:var(--muted)}
+  .cprog li.ok{color:var(--text)}
+  .cprog .d{width:18px;height:18px;border-radius:50%;border:2px solid var(--line);flex:none;display:flex;align-items:center;justify-content:center;font-size:11px}
+  .cprog li.ok .d{background:var(--ok);border-color:var(--ok);color:#06210f}
+  .cprog li.run .d{border-color:var(--warn);border-top-color:transparent;animation:spin .8s linear infinite}
+  .cclose{position:absolute;right:14px;top:12px;background:none;border:0;color:var(--muted);font-size:20px;cursor:pointer}
+  .csmall{font-size:12px;color:var(--muted);line-height:1.5}
   @keyframes spin{to{transform:rotate(360deg)}}
   @keyframes blink{50%{opacity:.2}}
   footer{color:var(--muted);font-size:11px;text-align:center;padding:10px}
@@ -148,15 +188,16 @@
          background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:3px 10px;letter-spacing:.5px}
   .clock + .btn{margin-right:4px}
   header #pill{margin-left:0}
-  #flash{position:fixed;inset:0;background:#fff;opacity:0;pointer-events:none;z-index:99;transition:opacity .25s}
 </style>
 </head>
 <body>
 <header>
-  <h1>Unitree Go2 · 실시간 대시보드</h1>
+  <h1>Unitree Go2 · 실시간 대시보드<span id="advtag" class="demo-tag hidden" style="margin-left:8px;background:var(--accent);color:#fff">고급</span></h1>
   <span id="demotag" class="demo-tag hidden">DEMO · 가짜 데이터</span>
-  <span id="clock" class="clock" title="녹화용 시계 (초 단위)"></span>
-  <button class="btn" id="b-sync" title="삐-삐-삐 소리 + 화면 번쩍: 폰 영상과 화면 녹화를 나중에 자동으로 맞출 때 씀">🎬 싱크</button>
+  <span id="clock" class="clock" title="현재 시각"></span>
+  <button class="btn hidden" id="b-hstop" title="로봇 정지 (단축키: Esc 또는 스페이스)">⛔ 정지</button>
+  <button class="btn hidden" id="b-conn" title="로봇 IP·키를 등록하거나 다시 찾기">🔌 연결 설정</button>
+  <button class="btn hidden" id="b-adv" title="길 찾기·순찰·따라가기·말로 시키기 같은 고급 기능을 웹(브라우저)으로 열어요">⚙ 고급</button>
   <span id="pill" class="busy"><span class="ic"></span><span id="pilltext">시작 중…</span></span>
 </header>
 <div id="modebar" class="hidden">
@@ -180,11 +221,11 @@
     <section class="card" id="c-map">
       <h2>LiDAR · 위에서 본 지도 <span id="lidarinfo" class="sub"></span>
         <span class="acts">
-          <button class="btn hidden" id="b-rmap" title="로봇 내장 SLAM 지도(앱에서 딴 지도) 보기 · 위치 찾기 · 목표 이동 · 순찰">🗺 로봇 지도</button>
-          <button class="btn hidden" id="b-follow" title="리모컨을 든 사람을 따라가요 (바라보면 하트)">🐕 따라가기</button>
-          <button class="btn hidden" id="b-keys" title="켜면 키보드 방향키로 로봇을 조종해요">🎮 방향키</button>
-          <button class="btn hidden" id="b-goto" title="켜고 지도를 클릭하면 로봇이 그곳으로 걸어가요">🎯 클릭 이동</button>
-          <button class="btn hidden" id="b-draft" title="지도를 차례로 클릭해서 경로를 만들어 저장해요">✏️ 경로 만들기</button>
+          <button class="btn hidden adv" id="b-rmap" title="로봇 내장 SLAM 지도(앱에서 딴 지도) 보기 · 위치 찾기 · 목표 이동 · 순찰">🗺 로봇 지도</button>
+          <button class="btn hidden adv" id="b-follow" title="리모컨을 든 사람을 따라가요 (바라보면 하트)">🐕 따라가기</button>
+          <button class="btn hidden adv" id="b-keys" title="켜면 키보드 방향키로 로봇을 조종해요">🎮 방향키</button>
+          <button class="btn hidden adv" id="b-goto" title="켜고 지도를 클릭하면 로봇이 그곳으로 걸어가요">🎯 클릭 이동</button>
+          <button class="btn hidden adv" id="b-draft" title="지도를 차례로 클릭해서 경로를 만들어 저장해요">✏️ 경로 만들기</button>
           <button class="btn" id="b-trail" title="지나온 경로 지우기">경로 지우기</button>
         </span>
       </h2>
@@ -192,14 +233,14 @@
         <div class="maphint hidden" id="maphint"></div>
         <div class="zoom"><button class="btn" id="z-in" title="확대">+</button><button class="btn" id="z-out" title="축소">−</button></div>
       </div>
-      <div class="navbar hidden" id="draftbar">
+      <div class="navbar hidden adv" id="draftbar">
         <span class="msg" id="draftmsg"></span>
         <label><input type="checkbox" id="d-return" checked> 출발점으로 돌아오기</label>
         <button class="btn" id="d-undo">되돌리기</button>
         <button class="btn" id="d-save">저장</button>
         <button class="btn" id="d-cancel">취소</button>
       </div>
-      <div class="navbar hidden" id="rsbar">
+      <div class="navbar hidden adv" id="rsbar">
         <span class="msg" id="rsmsg"></span>
         <button class="btn" id="rs-pose" title="지도에서 로봇이 지금 있는 곳을 누르고, 바라보는 방향으로 끌어요">📍 위치 지정</button>
         <button class="btn" id="rs-goal" title="갈 곳을 누르고, 도착해서 바라볼 방향으로 끌어요 (로봇이 스스로 길 찾음)">🎯 목표 이동</button>
@@ -208,14 +249,14 @@
         <button class="btn" id="rs-fetch" title="로봇에 저장된 지도를 다시 받아요 (앱에서 새로 땄을 때)">↻ 지도 받기</button>
         <button class="btn stop hidden" id="rs-stop">⛔ 정지</button>
       </div>
-      <div class="navbar hidden" id="rsnbar">
+      <div class="navbar hidden adv" id="rsnbar">
         <span class="msg" id="rsnmsg"></span>
         <button class="btn" id="rsn-undo">되돌리기</button>
         <button class="btn" id="rsn-clear">모두 지우기</button>
         <button class="btn" id="rsn-apply" title="칠한 2D 지도를 로봇에 올려요 (원본은 노트북에 보관)">로봇에 적용</button>
         <button class="btn" id="rsn-close">닫기</button>
       </div>
-      <div class="navbar hidden" id="rspbar">
+      <div class="navbar hidden adv" id="rspbar">
         <span class="msg" id="rspmsg"></span>
         <label>바퀴 <input type="number" id="rsp-loops" min="1" max="50" value="1" style="width:46px"></label>
         <label title="계속 반복 (정지 누를 때까지)"><input type="checkbox" id="rsp-forever"> 계속</label>
@@ -223,7 +264,7 @@
         <button class="btn" id="rsp-go">▶ 순찰 시작</button>
         <button class="btn" id="rsp-cancel">취소</button>
       </div>
-      <div class="navbar hidden" id="followbar">
+      <div class="navbar hidden adv" id="followbar">
         <span class="msg" id="followmsg"></span>
         <label>속도 <select id="f-speed"><option value="0.5">느리게</option><option value="0.8" selected>보통</option>
           <option value="1.2">빠르게</option></select></label>
@@ -232,7 +273,7 @@
         <label title="리모컨 든 사람이 로봇을 1초 넘게 바라보면 하트/인사"><input type="checkbox" id="f-heart" checked> 바라보면 하트</label>
         <button class="btn stop" id="f-stop">⛔ 정지</button>
       </div>
-      <div class="navbar hidden" id="navbar">
+      <div class="navbar hidden adv" id="navbar">
         <span class="msg" id="navmsg"></span>
         <button class="btn stop hidden" id="b-stop" title="단축키: Esc 또는 스페이스">⛔ 정지</button>
         <button class="btn hidden" id="b-navok">확인</button>
@@ -278,7 +319,7 @@
     </section>
 
   <div class="side">
-    <section class="card hidden" id="c-agent">
+    <section class="card hidden adv" id="c-agent">
       <h2>말로 시키기 <span class="sub">(Claude)</span>
         <span class="acts">
           <button class="btn" id="ear-btn" title="로봇 마이크로 들어요: 정해진 단어(인사·하트·엎드려·일어나·멈춰)는 바로 동작, '로봇아 ~'라고 부르면 Claude가 답하고 로봇이 말해요">🐕 로봇 귀</button>
@@ -297,7 +338,7 @@
         <button class="btn" id="ag-say" title="Claude를 거치지 않고, 쓴 글을 그대로 로봇 스피커로 말해요">🗣 로봇이 말하기</button>
       </div>
     </section>
-    <section class="card hidden" id="c-dmap">
+    <section class="card hidden adv" id="c-dmap">
       <h2>쌓은 지도 <span id="dmapinfo" class="sub"></span>
         <span class="acts"><button class="btn" id="m-toggle" title="지나간 곳의 LiDAR 점을 계속 쌓기">쌓기 켜짐</button></span>
       </h2>
@@ -309,7 +350,7 @@
       </div>
       <ul class="files routes" id="dmaplist"></ul>
     </section>
-    <section class="card hidden" id="c-routes">
+    <section class="card hidden adv" id="c-routes">
       <h2>저장한 경로
         <span class="acts rhead"><select id="speed" title="걷는 최고 속도">
           <option value="0.25">느리게 0.25m/s</option><option value="0.35" selected>보통 0.35m/s</option><option value="0.5">빠르게 0.5m/s</option>
@@ -327,7 +368,18 @@
 
 <footer>로봇은 한 번에 하나만 연결돼요 (폰 앱은 꺼 두세요) · 영상 mp4는 내려받아서 재생하세요</footer>
 <div id="toast"></div>
-<div id="flash"></div>
+<div id="conn" class="hidden">
+  <div class="cbox">
+    <button class="cclose hidden" id="cn-x" data-act="close" title="닫기">✕</button>
+    <img class="clogo" src="icon.svg" alt="">
+    <h1 id="cn-title"></h1>
+    <p class="lead" id="cn-lead"></p>
+    <ol class="csteps" id="cn-steps"></ol>
+    <div id="cn-body"></div>
+    <div class="cfoot" id="cn-foot"></div>
+  </div>
+</div>
+
 
 <!-- 실행 방식 설정: dashboard.py가 띄우면 live, GitHub Pages(고정 주소)면 auto -->
 <script src="config.js"></script>
@@ -437,6 +489,7 @@ function phaseInfo(d){
   switch(d.phase){
     case 'connecting':   return {pill:'로봇에 연결 중…'+n, title:'로봇에 연결하는 중', detail: d.demo ? '데모: 가상 로봇에 연결하고 있어요.' : '로봇과 암호 키를 주고받고 있어요. 보통 몇 초면 돼요.'};
     case 'retrying':     return {pill:'연결 실패 · 곧 다시 시도'+n, title:'로봇에 연결하지 못했어요', detail:(d.error||'')+' 5초 뒤 자동으로 다시 시도해요.'};
+    case 'setup':        return {pill:'연결 설정 필요', title:'로봇 연결 설정이 필요해요', detail: IS_LOCAL ? '🔌 연결 설정에서 로봇 IP와 키를 등록하세요.' : '노트북 화면에서 연결 설정을 해야 해요.'};
     case 'reconnecting': return {pill:'연결이 끊겨 다시 연결 중…', title:'연결이 끊겨서 다시 연결하는 중', detail:(d.error?d.error+' · ':'')+'화면 값은 끊기기 전 마지막 값이에요.'};
     default: return null;
   }
@@ -448,6 +501,7 @@ function freshness(id, age, waiting, label){
 }
 
 function render(){
+  try{ connRender(); }catch(e){ console.error(e); }
   if(serverUp === false){
     // 공개 주소로 보던 사람은 노트북 대시보드가 5초 넘게 꺼져 있으면 고정 주소(데모)로 돌아감
     if(MODE === 'live' && !IS_LOCAL && HOME_URL && downSince && Date.now() - downSince > 5000){
@@ -1117,27 +1171,12 @@ $('dmaplist').addEventListener('click', async ev => {
   }
 });
 
-// ── 녹화용 시계 + 싱크 신호 (화면 녹화와 폰 영상을 나중에 자동으로 맞추기) ──
+// ── 현재 시각 (화면 녹화에 시각이 같이 찍히게) ──
 function tickClock(){
   const d = new Date(), p = n => String(n).padStart(2, '0');
   $('clock').textContent = `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}.${Math.floor(d.getMilliseconds()/100)}`;
 }
 setInterval(tickClock, 50); tickClock();
-let actx = null;
-function beep(at, dur){                // 2kHz 사인파 (폰 마이크와 화면 녹화 소리 둘 다에 잘 잡히는 높이)
-  const o = actx.createOscillator(), g = actx.createGain();
-  o.frequency.value = 2000; o.type = 'sine';
-  g.gain.setValueAtTime(0, at); g.gain.linearRampToValueAtTime(0.9, at + 0.005);
-  g.gain.setValueAtTime(0.9, at + dur - 0.01); g.gain.linearRampToValueAtTime(0, at + dur);
-  o.connect(g).connect(actx.destination); o.start(at); o.stop(at + dur + 0.02);
-}
-$('b-sync').onclick = () => {
-  actx = actx || new (window.AudioContext || window.webkitAudioContext)();
-  const t0 = actx.currentTime + 0.1;
-  [0, 0.4, 0.8].forEach(dt => beep(t0 + dt, 0.15));          // 삐-삐-삐 (0.4초 간격) = 맞추는 표시
-  setTimeout(() => { $('flash').style.opacity = 1; setTimeout(() => $('flash').style.opacity = 0, 150); }, 100);
-  toast('🎬 싱크 신호! (삐-삐-삐) — 폰에도 소리가 들어갔는지 확인하세요');
-};
 
 // ── 3번: 말로 시키기 (Claude 에이전트) ──
 let agBusy = false, agShown = 0, agSpokenT = 0;
@@ -1346,6 +1385,160 @@ function start(){
   loadRecordings();
   if(MODE === 'live'){ loadRoutes(); loadDmaps(); }
 }
+
+// ── 고급 화면(?adv=1) · 연결 화면 · 연결 설정 마법사 ──
+const ADV = new URLSearchParams(location.search).get('adv') === '1';   // 고급 기능은 "⚙ 고급" 버튼으로 웹에서 열림
+document.body.classList.toggle('advmode', ADV);
+$('advtag').classList.toggle('hidden', !ADV);
+if(ADV) document.title = 'Go2 대시보드 · 고급';
+
+const CONN_OK = () => MODE === 'live' && IS_LOCAL;      // 연결 설정은 노트북 화면에서만
+const W = {open:false, manual:false, step:1, ip:'', info:null, infoAsked:false, found:null, scanning:false,
+           test:null, testing:false, err:'', saving:false, doneT:null, connAt:0, cache:''};
+let everConnected = false;                               // 이 화면에서 로봇이 한 번이라도 연결됐나
+const STEPS = ['준비', '로봇 찾기', '보안 키', '연결'];
+const escH = t => String(t ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const fresh = a => a !== null && a !== undefined && a < 3;
+
+async function connInfo(){
+  W.infoAsked = true;
+  try{ const j = await (await fetch('/setup/info', {cache:'no-store'})).json(); if(j.ok){ W.info = j; if(!W.ip) W.ip = j.ip || ''; } }catch(e){}
+  connRender(true);
+}
+function openWiz(step){ W.open = true; W.manual = true; W.step = step; W.test = null; W.err = ''; connInfo(); }
+function closeWiz(){ W.open = false; W.manual = false; clearTimeout(W.doneT); W.doneT = null; connRender(true); }
+function connStep(){ return W.manual ? W.step : ((D && D.phase === 'setup') ? 1 : 4); }
+function connShouldShow(){
+  if(!CONN_OK() || serverUp === false || !D || D.demo) return false;
+  return W.open || (!everConnected && !D.connected);
+}
+
+function connView(step){
+  const hasKey = W.info && W.info.has_key;
+  if(step === 1){
+    const wf = W.info && W.info.wifi, ips = W.info && W.info.my_ips && W.info.my_ips.length ? ` (노트북 주소 ${escH(W.info.my_ips.join(', '))})` : '';
+    const wfHtml = !W.info ? '<div class="cinfo">노트북 Wi-Fi 확인 중…</div>'
+      : wf ? `<div class="cinfo ${wf.band === '2.4GHz' ? 'warn' : 'ok'}">📶 지금 Wi-Fi: <b>${escH(wf.ssid)}</b>${wf.band ? ' · ' + wf.band : ''}${ips}${wf.band === '2.4GHz' ? '<br>⚠ 로봇과 같은 5GHz Wi-Fi에 붙어야 해요.' : ''}</div>`
+      : `<div class="cinfo">📶 Wi-Fi 이름은 자동으로 못 알아냈어요. 로봇과 같은 Wi-Fi인지 직접 확인해 주세요.${ips}</div>`;
+    return {title: '로봇개와 연결해요', lead: '처음 한 번만 등록하면, 다음부터는 켜기만 해도 자동으로 연결돼요.',
+      body: `<div class="ccheck">
+        <label><input type="checkbox"> 로봇을 켜고 기다려요 (부팅 약 1분)</label>
+        <label><input type="checkbox"> 휴대폰 Unitree 앱을 완전히 꺼요 <span class="csmall">— 로봇은 한 번에 하나만 연결돼요</span></label>
+        <label><input type="checkbox"> 노트북을 로봇과 <b>같은 5GHz Wi-Fi</b>에 연결해요</label></div>${wfHtml}`,
+      foot: `<span></span><button class="cbtn pri" data-act="next">다음 →</button>`};
+  }
+  if(step === 2){
+    const found = W.found === null ? '' : W.found.length
+      ? `<div class="cfound">${W.found.map(f => `<button class="cbtn" data-act="pick" data-ip="${escH(f.ip)}">🐕 ${escH(f.ip)} <span class="csmall">(로봇일 수 있어요 · 포트 ${f.port})</span></button>`).join('')}</div>`
+      : '<div class="cinfo warn">같은 Wi-Fi에서 로봇을 못 찾았어요. 로봇 전원과 Wi-Fi를 확인하거나, IP를 직접 적어 주세요.</div>';
+    const t = W.test ? (W.test.ok ? `<div class="cinfo ok">✅ 로봇에 닿아요 (${W.test.ms}ms)</div>` : `<div class="cinfo bad">❌ ${escH(W.test.error)}</div>`) : '';
+    return {title: '로봇을 찾아요', lead: '로봇의 Wi-Fi IP 주소가 필요해요.',
+      body: `<label class="csmall" for="cn-ip">로봇 IP</label>
+        <input type="text" id="cn-ip" placeholder="예: 192.168.0.23" value="${escH(W.ip)}" autocomplete="off" spellcheck="false">
+        <div class="crow"><button class="cbtn" data-act="scan" ${W.scanning ? 'disabled' : ''}>${W.scanning ? '찾는 중… (몇 초)' : '🔍 자동으로 찾기'}</button>
+          <button class="cbtn" data-act="test" ${W.testing ? 'disabled' : ''}>${W.testing ? '확인 중…' : '연결 확인'}</button></div>
+        ${found}${t}${W.err ? `<div class="cinfo bad">${escH(W.err)}</div>` : ''}
+        <p class="csmall">IP를 모르면 휴대폰 Unitree 앱의 네트워크 화면에서 wlan0 주소를 보세요.</p>`,
+      foot: `<button class="cbtn" data-act="back">← 이전</button><button class="cbtn pri" data-act="next">다음 →</button>`};
+  }
+  if(step === 3){
+    return {title: '보안 키(AES)를 넣어요', lead: '로봇마다 다른 32자리 키예요. 한 번 저장하면 다시 묻지 않아요.',
+      body: `${hasKey ? `<div class="cinfo ok">🔑 저장된 키가 있어요 (…${escH(W.info.key_hint)}). 바꿀 때만 아래에 입력하세요.</div>` : ''}
+        <label class="csmall" for="cn-key">AES 키 (32자리, 0-9 a-f)</label>
+        <input type="password" id="cn-key" placeholder="${hasKey ? '비워 두면 저장된 키 그대로' : '키 붙여넣기'}" autocomplete="off" spellcheck="false">
+        ${W.err ? `<div class="cinfo bad">${escH(W.err)}</div>` : ''}
+        <p class="csmall">키는 팀원에게 받거나 README의 “AES 키” 부분을 보세요. 이 노트북의 사용자 폴더에만 저장되고, 화면에는 다시 보내지 않아요.</p>`,
+      foot: `<button class="cbtn" data-act="back">← 이전</button><button class="cbtn pri" data-act="save" ${W.saving ? 'disabled' : ''}>${W.saving ? '저장 중…' : '저장하고 연결'}</button>`};
+  }
+  // 4: 연결 진행 (처음 켤 때 저장된 정보로 자동 연결할 때도 이 화면)
+  const c = D.connected, bad = D.phase === 'retrying';
+  if(c && !W.connAt) W.connAt = Date.now();
+  if(!c) W.connAt = 0;
+  const ready = c && ((fresh(D.sport_age) && fresh(D.video_age)) || Date.now() - W.connAt > 8000);
+  const st = (ok, wait) => ok ? 'ok' : (wait ? '' : 'run');
+  const rows = [['로봇에 연결', c ? 'ok' : (bad ? '' : 'run')], ['센서 데이터', st(c && fresh(D.sport_age), !c)],
+                ['카메라 영상', st(c && fresh(D.video_age), !c)], ['LiDAR 지도', st(c && fresh(D.lidar_age), !c)]];
+  const ip = (W.info && W.info.ip) || W.ip;
+  const prog = `<ul class="cprog">${rows.map(r => `<li class="${r[1]}"><span class="d">${r[1] === 'ok' ? '✓' : ''}</span>${r[0]}</li>`).join('')}</ul>`;
+  if(ready) return {title: '🎉 연결됐어요!', lead: '다음부터는 이 프로그램을 켜기만 하면 자동으로 연결돼요.', body: prog,
+    foot: `<span></span><button class="cbtn pri" data-act="close">대시보드 보기</button>`, success: true};
+  const keyBad = /키/.test(D.error || '');
+  return {title: bad ? '로봇에 연결하지 못했어요' : (D.attempt > 1 ? `로봇에 연결 중… (${D.attempt}번째)` : '로봇에 연결 중…'),
+    lead: ip ? `저장된 로봇 ${escH(ip)}` : '',
+    body: prog + (bad ? `<div class="cinfo bad">${escH(D.error || '')}<br><span class="csmall">5초 뒤 자동으로 다시 시도해요.</span></div>` : '')
+      + `<p class="csmall">로봇은 한 번에 하나만 연결돼요. 폰 앱이 켜져 있으면 꺼 주세요.</p>`,
+    foot: `<button class="cbtn" data-act="${keyBad ? 'tokey' : 'toip'}">${keyBad ? '🔑 키 다시 입력' : '⚙ 설정 바꾸기'}</button>
+           <button class="cbtn pri" data-act="retry">다시 시도</button>`};
+}
+
+function connRender(force){
+  const local = CONN_OK() && D && D.can_drive && !D.demo && serverUp !== false;
+  const ctl = CONN_OK() && D && D.can_drive && serverUp !== false;   // 데모에서도 고급·정지 버튼은 보임
+  $('b-conn').classList.toggle('hidden', !local);
+  $('b-adv').classList.toggle('hidden', !(ctl && !ADV));
+  $('b-hstop').classList.toggle('hidden', !ctl);
+  const box = $('conn');
+  if(D && D.connected && !everConnected){            // 처음 연결됨 → 연결 화면이 떠 있었다면 성공 화면을 잠깐 보여줌
+    everConnected = true;
+    if(!box.classList.contains('hidden')){ W.open = true; }
+  }
+  if(!connShouldShow()){ box.classList.add('hidden'); W.cache = ''; return; }
+  if(!W.infoAsked) connInfo();
+  box.classList.remove('hidden');
+  const step = connStep(), v = connView(step);
+  const key = JSON.stringify([step, v.title, v.lead, v.body, v.foot, W.open, everConnected]);
+  if(key !== W.cache || force){                      // 입력 중인 칸이 지워지지 않게, 내용이 바뀔 때만 다시 그림
+    W.cache = key;
+    $('cn-title').textContent = v.title; $('cn-lead').innerHTML = v.lead;
+    $('cn-steps').innerHTML = STEPS.map((n, i) => `<li class="${i + 1 < step ? 'done' : i + 1 === step ? 'on' : ''}">${i + 1}. ${n}</li>`).join('');
+    $('cn-body').innerHTML = v.body; $('cn-foot').innerHTML = v.foot;
+    $('cn-x').classList.toggle('hidden', !(everConnected || (D && D.connected)));
+  }
+  if(v.success && W.open && !W.doneT) W.doneT = setTimeout(closeWiz, 2500);
+}
+
+$('conn').addEventListener('input', e => { if(e.target.id === 'cn-ip'){ W.ip = e.target.value.trim(); W.test = null; } });
+$('conn').addEventListener('click', async e => {
+  const b = e.target.closest('[data-act]'); if(!b) return;
+  const act = b.dataset.act, post = (u, body) => fetch(u, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body || {})}).then(r => r.json());
+  const go = n => { W.open = true; W.manual = true; W.step = n; W.err = ''; connRender(true); };
+  const ipOk = /^\d{1,3}(\.\d{1,3}){3}$/.test(W.ip);
+  if(act === 'close') return closeWiz();
+  if(act === 'back') return go(connStep() - 1);
+  if(act === 'toip') return go(2);
+  if(act === 'tokey') return go(3);
+  if(act === 'next'){
+    if(connStep() === 2 && !ipOk){ W.err = 'IP를 192.168.0.23 같은 모양으로 적어 주세요.'; return connRender(true); }
+    return go(connStep() + 1);
+  }
+  if(act === 'pick'){ W.ip = b.dataset.ip; W.test = null; W.err = ''; return connRender(true); }
+  if(act === 'scan'){
+    W.scanning = true; W.found = null; connRender(true);
+    try{ W.found = (await post('/setup/scan')).found || []; if(W.found.length === 1){ W.ip = W.found[0].ip; } }catch(err){ W.found = []; }
+    W.scanning = false; return connRender(true);
+  }
+  if(act === 'test'){
+    if(!ipOk){ W.err = 'IP를 192.168.0.23 같은 모양으로 적어 주세요.'; return connRender(true); }
+    W.err = ''; W.testing = true; connRender(true);
+    try{ W.test = await post('/setup/test', {ip: W.ip}); }catch(err){ W.test = {ok:false, error:'확인하지 못했어요'}; }
+    W.testing = false; return connRender(true);
+  }
+  if(act === 'save'){
+    const key = ($('cn-key').value || '').trim();
+    if(!key && !(W.info && W.info.has_key)){ W.err = '키를 입력해 주세요.'; return connRender(true); }
+    W.saving = true; W.err = ''; connRender(true);
+    let j; try{ j = await post('/setup/save', {ip: W.ip, key}); }catch(err){ j = {ok:false, error:'저장하지 못했어요'}; }
+    W.saving = false;
+    if(!j.ok){ W.err = j.error || '저장하지 못했어요'; return connRender(true); }
+    W.info = null; W.infoAsked = false; W.connAt = 0;
+    return go(4);
+  }
+  if(act === 'retry'){ await post('/setup/retry'); toast('다시 연결해 볼게요'); }
+});
+$('b-conn').onclick = () => openWiz(2);
+$('b-adv').onclick = async () => { try{ await api.post('/app/advanced'); toast('고급 화면을 브라우저에서 열었어요'); }catch(e){ toast('열지 못했어요'); } };
+$('b-hstop').onclick = async () => { try{ await api.post('/nav/stop'); toast('⛔ 정지'); }catch(e){} };
+addEventListener('pagehide', () => { if(CONN_OK()) navigator.sendBeacon('/app/bye'); });   // 창을 닫으면 프로그램도 끝나게
 
 (async function boot(){
   if(MODE_CFG === 'auto'){
