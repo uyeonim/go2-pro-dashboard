@@ -1,9 +1,10 @@
-# Go2.exe 만들기 (윈도우 서버에서 빌드) — Actions 탭 → "Build Go2.exe" → Run workflow → 끝나면 Artifacts에서 Go2-windows 내려받기
+# Go2.exe 만들기 (윈도우 서버에서 빌드) — 푸시하면 자동 실행. Actions 탭 → 실행 → 맨 아래 Artifacts의 Go2-windows 내려받기
 name: Build Go2.exe
 
 on:
   workflow_dispatch:
   push:
+    branches: ["claude/determined-pasteur-3n41rc"]   # 이 브랜치에 푸시하면 자동으로 빌드 (main에 합친 뒤에는 이 줄을 지워도 돼요)
     tags: ["v*"]
 
 permissions:
