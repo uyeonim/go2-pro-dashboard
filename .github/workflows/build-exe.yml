@@ -13,6 +13,8 @@ permissions:
 jobs:
   build:
     runs-on: windows-latest
+    env:
+      PYTHONUTF8: "1"   # 윈도우 기본 글자 설정(cp1252)에서 한글 출력이 터지는 것을 막음
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
